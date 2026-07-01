@@ -974,12 +974,51 @@ export function readProviderSkillMarkdownDefinitionFromContent(
   content: string,
   fallbackName: string,
 ): { name: string; description: string } {
-  const parsed = parseFrontMatter(content);
-  const data = readObjectRecord(parsed.data) ?? {};
+  try {
+    const parsed = parseFrontMatter(content);
+    const data = readObjectRecord(parsed.data) ?? {};
+
+    return {
+      name: readOptionalString(data.name) ?? fallbackName,
+      description: readOptionalString(data.description) ?? '',
+    };
+  } catch {
+    // Some skill authors write single-line frontmatter values (e.g. long prose
+    // descriptions) that contain a bare "word: " sequence, which strict YAML
+    // parsing rejects as an incomplete mapping pair even though Claude Code's
+    // own frontmatter reader accepts them. Fall back to line-anchored
+    // extraction of just the two fields we need instead of dropping the skill.
+    return readSkillFrontMatterFieldsLeniently(content, fallbackName);
+  }
+}
+
+function readSkillFrontMatterFieldsLeniently(
+  content: string,
+  fallbackName: string,
+): { name: string; description: string } {
+  const frontMatterMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  if (!frontMatterMatch) {
+    return { name: fallbackName, description: '' };
+  }
+
+  const frontMatterBody = frontMatterMatch[1];
+  const nameMatch = /^name:[ \t]*(.*)$/m.exec(frontMatterBody);
+  const descriptionMatch = /^description:[ \t]*(.*)$/m.exec(frontMatterBody);
+
+  const stripQuotes = (value: string): string => {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith('"') && trimmed.endsWith('"'))
+      || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    ) {
+      return trimmed.slice(1, -1);
+    }
+    return trimmed;
+  };
 
   return {
-    name: readOptionalString(data.name) ?? fallbackName,
-    description: readOptionalString(data.description) ?? '',
+    name: nameMatch ? (stripQuotes(nameMatch[1]) || fallbackName) : fallbackName,
+    description: descriptionMatch ? stripQuotes(descriptionMatch[1]) : '',
   };
 }
 
